@@ -1,5 +1,3 @@
-
-
 import React, { useState, useEffect, Key, useRef } from "react";
 import jsPDF from "jspdf";
 import { Button } from "@/components/ui/button";
@@ -38,7 +36,7 @@ interface Student {
   city: string;
   created: string | null;
   passedout_year?: string;
-  interest?: "technical" | "nontechnical" | string;
+  interests?: string[];
 }
 
 interface Exam {
@@ -74,6 +72,7 @@ interface Result {
   submittedAt: string;
   breakdown: Breakdown[];
   isShortlisted: boolean;
+  college_name?: string;
 }
 
 interface College {
@@ -158,6 +157,7 @@ const Dashboard: React.FC = () => {
   const [selectedCorrectIndex, setSelectedCorrectIndex] = useState<string>("");
   const [subjectName, setSubjectName] = useState<string>("");
   const [exams, setExams] = useState<Exam[]>([]);
+  const [recentExam, setRecentExam] = useState<Exam | null>(null);
   const [students, setStudents] = useState<Student[]>([]);
   const [colleges, setColleges] = useState<College[]>([]);
   const [results, setResults] = useState<Result[]>([]);
@@ -238,16 +238,23 @@ const Dashboard: React.FC = () => {
       const token = localStorage.getItem("adminToken");
       const response = await fetch(
         "https://api.devtalent.securxperts.com:8000/admin/registrations",
+        // "http://192.168.0.107:8000/admin/registrations",
         {
           headers: { Authorization: `Bearer ${token}` },
         },
       );
       if (response.ok) {
         const data = await response.json();
-        const processedData = Array.isArray(data) ? data.map((student: any) => ({
-          ...student,
-          interest: student.interest || student.interest_type || student.stream || ""
-        })) : [];
+        const processedData = Array.isArray(data)
+          ? data.map((student: any) => ({
+              ...student,
+              interest:
+                student.interest ||
+                student.interest_type ||
+                student.stream ||
+                "",
+            }))
+          : [];
         setStudents(processedData);
       } else {
         toast.error("Failed to fetch students");
@@ -268,7 +275,15 @@ const Dashboard: React.FC = () => {
       );
       if (response.ok) {
         const data = await response.json();
-        setColleges(data);
+        
+        // Sort colleges by ID in descending order (newest first)
+        const sortedData = Array.isArray(data) ? [...data].sort((a, b) => {
+          const idA = Number(a.id);
+          const idB = Number(b.id);
+          return idB - idA; // Descending order
+        }) : data;
+        
+        setColleges(sortedData);
       } else {
         toast.error("Failed to fetch colleges");
       }
@@ -288,10 +303,12 @@ const Dashboard: React.FC = () => {
       );
       if (response.ok) {
         const data = await response.json();
-        const processedData = Array.isArray(data) ? data.map((item: any) => ({
-          ...item,
-          passedout_year: item.passedout_year || item.year || ""
-        })) : [];
+        const processedData = Array.isArray(data)
+          ? data.map((item: any) => ({
+              ...item,
+              passedout_year: item.passedout_year || item.year || "",
+            }))
+          : [];
         setContactStudents(processedData);
       } else {
         toast.error("Failed to fetch contact students");
@@ -395,6 +412,7 @@ const Dashboard: React.FC = () => {
             a.submitted_at || a.submittedAt || new Date().toISOString(),
           breakdown,
           isShortlisted,
+          college_name: a.college_name,
         };
       });
 
@@ -433,9 +451,11 @@ const Dashboard: React.FC = () => {
           candidate_id: item.candidate_id || item.user_id || "-",
           college_name: item.college_name || item.college || "-",
           exam_id: item.exam_id || "-",
+          exam_title: item.exam_title || "Coding Exam",
           total_marks: item.total_marks ?? item.score ?? 0,
           percentage: percentage,
           status: percentage >= 60 ? "Passed" : "Failed",
+          submited_at: item.submited_at || item.submitted_at || "",
         };
       });
 
@@ -449,22 +469,236 @@ const Dashboard: React.FC = () => {
 
   const downloadPDF = () => {
     const doc = new jsPDF();
-    doc.setFontSize(16);
-    doc.text("Student Results", 14, 20);
-    let y = 30;
-    results.forEach((result, index) => {
-      if (y > 280) {
-        doc.addPage();
-        y = 20;
-      }
-      doc.setFontSize(10);
-      doc.text(
-        `${index + 1}. ${result.studentName} | Score: ${result.score}/${result.total} | ${result.percentage}% | ${result.isShortlisted ? "Shortlisted" : "Not Shortlisted"}`,
-        14,
-        y,
-      );
-      y += 7;
+
+    // Page setup
+    const pageWidth = doc.internal.pageSize.getWidth();
+    const pageHeight = doc.internal.pageSize.getHeight();
+
+    // Header with background
+    doc.setFillColor(123, 97, 255); // Purple background
+    doc.rect(0, 0, pageWidth, 40, "F");
+
+    // Title in header
+    doc.setTextColor(255, 255, 255);
+    doc.setFontSize(20);
+    doc.setFont(undefined, "bold");
+    doc.text("Student Results Report", pageWidth / 2, 25, { align: "center" });
+
+    // Reset text color for content
+    doc.setTextColor(0, 0, 0);
+    doc.setFont(undefined, "normal");
+
+    // Report info
+    doc.setFontSize(10);
+    doc.text(`Generated: ${new Date().toLocaleString()}`, 14, 50);
+    doc.text(`Total Records: ${results.length}`, 14, 58);
+    doc.text(
+      `Shortlisted: ${results.filter((r) => r.isShortlisted).length}`,
+      14,
+      66,
+    );
+
+    // Table headers with background
+    const headers = [
+      "Student ID",
+      "Student Name",
+      "Exam ID",
+      "Exam Title",
+      "College",
+      "Score",
+      "Percentage",
+      "Status",
+      "Submitted At",
+    ];
+
+    const columnWidths = [25, 35, 25, 40, 30, 25, 25, 30, 35];
+    let y = 80;
+
+    // Header background
+    doc.setFillColor(240, 240, 240);
+    doc.rect(14, y, pageWidth - 28, 10, "F");
+
+    // Draw headers
+    doc.setTextColor(0, 0, 0);
+    doc.setFontSize(9);
+    doc.setFont(undefined, "bold");
+
+    let xPos = 14;
+    headers.forEach((header, index) => {
+      doc.text(header, xPos, y + 7, { align: "left" });
+      xPos += columnWidths[index];
     });
+
+    y += 10;
+
+    // Table data with alternating row colors
+    results.forEach((result, index) => {
+      // Check for page break
+      if (y > 250) {
+        doc.addPage();
+
+        // Redraw header on new page
+        doc.setFillColor(123, 97, 255);
+        doc.rect(0, 0, pageWidth, 40, "F");
+        doc.setTextColor(255, 255, 255);
+        doc.setFontSize(20);
+        doc.setFont(undefined, "bold");
+        doc.text("Student Results Report", pageWidth / 2, 25, {
+          align: "center",
+        });
+
+        doc.setTextColor(0, 0, 0);
+        doc.setFont(undefined, "normal");
+        doc.setFontSize(10);
+        doc.text(`Page 2 - Continued from previous page`, 14, 50);
+
+        y = 60;
+
+        // Table headers background
+        doc.setFillColor(240, 240, 240);
+        doc.rect(14, y, pageWidth - 28, 10, "F");
+
+        // Redraw headers
+        doc.setTextColor(0, 0, 0);
+        doc.setFontSize(9);
+        doc.setFont(undefined, "bold");
+        xPos = 14;
+        headers.forEach((header, headerIndex) => {
+          doc.text(header, xPos, y + 7, { align: "left" });
+          xPos += columnWidths[headerIndex];
+        });
+
+        y += 10;
+      }
+
+      // Alternating row background
+      if (index % 2 === 0) {
+        doc.setFillColor(249, 250, 251); // Light green
+        doc.rect(14, y, pageWidth - 28, 8, "F");
+      }
+
+      doc.setTextColor(0, 0, 0);
+      doc.setFontSize(8);
+      doc.setFont(undefined, "normal");
+
+      xPos = 14;
+
+      // Student ID
+      doc.text(String(result.studentId || ""), xPos, y + 5, { align: "left" });
+      xPos += columnWidths[0];
+
+      // Student Name
+      const studentName = String(result.studentName || "");
+      if (studentName.length > 20) {
+        doc.text(studentName.substring(0, 20), xPos, y + 2, { align: "left" });
+        doc.text(studentName.substring(20), xPos, y + 6, { align: "left" });
+      } else {
+        doc.text(studentName, xPos, y + 5, { align: "left" });
+      }
+      xPos += columnWidths[1];
+
+      // Exam ID
+      doc.text(String(result.examId || ""), xPos, y + 5, { align: "left" });
+      xPos += columnWidths[2];
+
+      // Exam Title
+      const examTitle = String(result.exam_title || "");
+      if (examTitle.length > 25) {
+        doc.text(examTitle.substring(0, 25), xPos, y + 2, { align: "left" });
+        doc.text(examTitle.substring(25), xPos, y + 6, { align: "left" });
+      } else {
+        doc.text(examTitle, xPos, y + 5, { align: "left" });
+      }
+      xPos += columnWidths[3];
+
+      // College
+      const college = String(result.college_name || "-");
+      if (college.length > 18) {
+        doc.text(college.substring(0, 18), xPos, y + 2, { align: "left" });
+        doc.text(college.substring(18), xPos, y + 6, { align: "left" });
+      } else {
+        doc.text(college, xPos, y + 5, { align: "left" });
+      }
+      xPos += columnWidths[4];
+
+      // Score
+      doc.text(`${result.score}/${result.total}`, xPos, y + 5, {
+        align: "center",
+      });
+      xPos += columnWidths[5];
+
+      // Percentage
+      const percentage = `${result.percentage}%`;
+      doc.text(percentage, xPos, y + 5, { align: "center" });
+      xPos += columnWidths[6];
+
+      // Status with color coding
+      const status = result.isShortlisted ? "Shortlisted" : "Not Shortlisted";
+      if (result.isShortlisted) {
+        doc.setTextColor(34, 197, 94); // Green
+      } else {
+        doc.setTextColor(239, 68, 68); // Red
+      }
+      doc.text(status, xPos, y + 5, { align: "center" });
+      xPos += columnWidths[7];
+
+      // Submitted At
+      doc.setTextColor(0, 0, 0);
+      const submittedDate = new Date(result.submittedAt).toLocaleString();
+      if (submittedDate.length > 25) {
+        doc.text(submittedDate.substring(0, 25), xPos, y + 2, {
+          align: "left",
+        });
+        doc.text(submittedDate.substring(25), xPos, y + 6, { align: "left" });
+      } else {
+        doc.text(submittedDate, xPos, y + 5, { align: "left" });
+      }
+
+      y += 8;
+
+      // Draw row border
+      doc.setDrawColor(200, 200, 200);
+      doc.rect(14, y - 8, pageWidth - 28, 8);
+    });
+
+    // Footer with summary
+    if (y > 220) {
+      doc.addPage();
+      y = 20;
+    }
+
+    y += 15;
+
+    // Summary box
+    doc.setFillColor(240, 240, 240);
+    doc.rect(14, y, pageWidth - 28, 25, "F");
+
+    doc.setTextColor(0, 0, 0);
+    doc.setFontSize(12);
+    doc.setFont(undefined, "bold");
+    doc.text("Summary", 20, y + 10);
+
+    doc.setFont(undefined, "normal");
+    doc.setFontSize(10);
+    doc.text(`Total Students: ${results.length}`, 20, y + 20);
+    doc.text(
+      `Shortlisted: ${results.filter((r) => r.isShortlisted).length}`,
+      100,
+      y + 20,
+    );
+    doc.text(
+      `Success Rate: ${((results.filter((r) => r.isShortlisted).length / results.length) * 100).toFixed(1)}%`,
+      160,
+      y + 20,
+    );
+
+    // Footer
+    doc.setFontSize(8);
+    doc.setTextColor(128, 128, 128);
+    doc.text("Generated by DevTalent System", pageWidth / 2, pageHeight - 10, {
+      align: "center",
+    });
+
     doc.save("student_results.pdf");
     toast.success("PDF downloaded successfully!");
   };
@@ -482,19 +716,23 @@ const Dashboard: React.FC = () => {
       student.stream ||
       student.category ||
       student.preference ||
-      student.tech_interest;   // try all likely keys
+      "";
 
-    if (!interest || interest === "") return "Not Specified";
+    if (!interest) return "Not Specified";
 
     const normalized = String(interest).toLowerCase().trim();
 
-    if (normalized.includes("tech")) return "Technical";
-    if (normalized.includes("non")) return "Non-Technical";
+    // ✅ Check NON first
+    if (normalized === "non-technical" || normalized.includes("non")) {
+      return "Non-Technical";
+    }
+
+    if (normalized === "technical" || normalized.includes("tech")) {
+      return "Technical";
+    }
 
     return interest;
   };
-
-
 
   const resetExamForm = () => {
     setExamData({
@@ -559,11 +797,25 @@ const Dashboard: React.FC = () => {
         body: JSON.stringify(payload),
       });
       if (response.ok) {
+        const newExam = {
+          id: Date.now().toString(), // Convert to string
+          title: examData.title.trim(),
+          description: examData.description.trim() || "",
+          window_start: new Date(examData.window_start).toISOString(),
+          window_end: new Date(examData.window_end).toISOString(),
+          duration_minutes: parseInt(examData.duration_minutes.toString()),
+          is_active: examData.is_active ?? true,
+          subjects: subjects,
+          category: examData.category,
+          college_name: selectedExamCollegeName,
+        };
+
         toast.success(
           isEditExamMode
             ? "Exam updated successfully!"
             : "Exam created successfully!",
         );
+        setRecentExam(newExam); // Set recent exam for display
         setIsCreateExamOpen(false);
         resetExamForm();
         fetchExams();
@@ -908,10 +1160,11 @@ const Dashboard: React.FC = () => {
               <button
                 key={tab.id}
                 onClick={() => setActiveSection(tab.id)}
-                className={`py-2 px-1 border-b-2 font-medium text-sm ${activeSection === tab.id
-                  ? "border-indigo-500 text-indigo-600"
-                  : "border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300"
-                  }`}
+                className={`py-2 px-1 border-b-2 font-medium text-sm ${
+                  activeSection === tab.id
+                    ? "border-indigo-500 text-indigo-600"
+                    : "border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300"
+                }`}
               >
                 {tab.label}
               </button>
@@ -923,9 +1176,7 @@ const Dashboard: React.FC = () => {
         {activeSection === 1 && (
           <section className="bg-white shadow rounded-lg overflow-hidden">
             <div className="px-6 py-4 border-b border-gray-200">
-              <h2 className="text-xl font-bold text-gray-900">
-                Students List
-              </h2>
+              <h2 className="text-xl font-bold text-gray-900">Students List</h2>
             </div>
             <div className="px-6 py-3">
               <Input
@@ -1016,38 +1267,26 @@ const Dashboard: React.FC = () => {
                           {student.state}
                         </td>
                         <td className="px-6 py-4 whitespace-nowrap text-sm">
-                          <span
-                            className={`inline-flex px-3 py-1 text-xs font-medium rounded-full ${String(
-                              student.interest ||
-                              // student.interest_type ||
-                              // student.stream ||
-                              // student.category ||
-                              // student.preference ||
-                              // student.tech_interest ||
-                              ""
-                            )
-                              .toLowerCase()
-                              .includes("tech")
-                              ? "bg-green-100 text-green-800"
-                              : String(
-                                student.interest ||
-                                // student.interest_type ||
-                                // student.stream ||
-                                // student.category ||
-                                // student.preference ||
-                                // student.tech_interest ||
-                                ""
-                              )
-                                .toLowerCase()
-                                .includes("non")
-                                ? "bg-blue-100 text-blue-800"
-                                : "bg-gray-100 text-gray-700"
-                              }`}
-                          >
-                            {formatInterest(student)}
-                          </span>
+                          {(() => {
+                            const interest =
+                              formatInterest(student).toLowerCase();
 
+                            let style = "bg-gray-100 text-gray-700";
 
+                            if (interest === "non-technical") {
+                              style = "bg-blue-100 text-blue-800";
+                            } else if (interest === "technical") {
+                              style = "bg-green-100 text-green-800";
+                            }
+
+                            return (
+                              <span
+                                className={`inline-flex px-3 py-1 text-xs font-medium rounded-full ${style}`}
+                              >
+                                {formatInterest(student)}
+                              </span>
+                            );
+                          })()}
                         </td>
                         <td className="px-6 py-4 whitespace-nowrap text-sm font-medium">
                           <button
@@ -1070,7 +1309,9 @@ const Dashboard: React.FC = () => {
         {activeSection === 2 && (
           <section className="bg-white shadow rounded-lg overflow-hidden">
             <div className="px-6 py-4 border-b border-gray-200 flex flex-col sm:flex-row sm:justify-between sm:items-center gap-4">
-              <h2 className="text-xl font-bold text-gray-900">Exams List (MCQ)</h2>
+              <h2 className="text-xl font-bold text-gray-900">
+                Exams List (MCQ)
+              </h2>
               <div className="flex flex-wrap items-center gap-3">
                 <div className="flex items-center">
                   <select
@@ -1109,6 +1350,29 @@ const Dashboard: React.FC = () => {
                 </div>
               </div>
             </div>
+
+            {/* Recent Exam Alert */}
+            {recentExam && (
+              <div className="mx-6 mb-4 bg-green-50 border border-green-200 rounded-lg p-4">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <h3 className="text-lg font-semibold text-green-800 mb-1">
+                      🎉 New Exam Added Successfully!
+                    </h3>
+                    <p className="text-green-700">
+                      <strong>{recentExam.title}</strong> has been created and
+                      is now available.
+                    </p>
+                  </div>
+                  <button
+                    onClick={() => setRecentExam(null)}
+                    className="text-green-600 hover:text-green-800 text-sm"
+                  >
+                    ✕
+                  </button>
+                </div>
+              </div>
+            )}
             <div className="overflow-x-auto">
               <table className="min-w-full divide-y divide-gray-200">
                 <thead className="bg-gray-50">
@@ -1122,6 +1386,10 @@ const Dashboard: React.FC = () => {
                     <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
                       College Name
                     </th>
+                    <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                      Category
+                    </th>
+
                     <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
                       Window Start
                     </th>
@@ -1137,7 +1405,8 @@ const Dashboard: React.FC = () => {
                   </tr>
                 </thead>
                 <tbody className="bg-white divide-y divide-gray-200">
-                  {exams
+                  {[...exams]
+                    .sort((a, b) => Number(b.id) - Number(a.id)) // newest first
                     .filter(
                       (exam) =>
                         !selectedCollege ||
@@ -1153,6 +1422,9 @@ const Dashboard: React.FC = () => {
                         </td>
                         <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
                           {exam.college_name}
+                        </td>
+                        <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
+                          {exam.category}
                         </td>
                         <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
                           {exam.window_start.replace("T", ", ")}
@@ -1189,7 +1461,9 @@ const Dashboard: React.FC = () => {
         {activeSection === 3 && (
           <section className="bg-white shadow rounded-lg overflow-hidden">
             <div className="px-6 py-5 border-b border-gray-200 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
-              <h2 className="text-xl font-bold text-gray-900">MCQ Exam Performance</h2>
+              <h2 className="text-xl font-bold text-gray-900">
+                MCQ Exam Performance
+              </h2>
               <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-4 w-full sm:w-auto">
                 <div className="flex items-center gap-3">
                   <select
@@ -1299,7 +1573,7 @@ const Dashboard: React.FC = () => {
                             </td>
 
                             <td className="px-6 py-4 text-sm text-gray-600">
-                              {exam?.college_name || "-"}
+                              {result.college_name || "-"}
                             </td>
                             <td className="px-6 py-4 text-sm font-medium">
                               {result.score} / {result.total}
@@ -1395,14 +1669,13 @@ const Dashboard: React.FC = () => {
                     </th>
                     <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
                       Exam ID
-                    </th>  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                    </th>{" "}
+                    <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
                       Exam Title
                     </th>
-
                     <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
                       College Name
                     </th>
-
                     <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
                       Total marks
                     </th>
@@ -1436,9 +1709,7 @@ const Dashboard: React.FC = () => {
                         <tr
                           key={item.id || item.attempt_id || index}
                           className={
-                            isPassed
-                              ? "bg-green-50"
-                              : "hover:bg-gray-50"
+                            isPassed ? "bg-green-50" : "hover:bg-gray-50"
                           }
                         >
                           <td className="px-6 py-4 text-sm">
@@ -1471,10 +1742,11 @@ const Dashboard: React.FC = () => {
                           </td>
                           <td className="px-6 py-4">
                             <span
-                              className={`inline-flex px-3 py-1 rounded-full text-xs font-bold ${isPassed
-                                ? "bg-green-100 text-green-800"
-                                : "bg-red-100 text-red-800"
-                                }`}
+                              className={`inline-flex px-3 py-1 rounded-full text-xs font-bold ${
+                                isPassed
+                                  ? "bg-green-100 text-green-800"
+                                  : "bg-red-100 text-red-800"
+                              }`}
                             >
                               {isPassed ? "Shortlisted" : "Not Shortlisted"}
                             </span>
@@ -1495,9 +1767,7 @@ const Dashboard: React.FC = () => {
         {activeSection === 4 && (
           <section className="bg-white shadow rounded-lg overflow-hidden">
             <div className="px-6 py-4 border-b border-gray-200 flex justify-between items-center">
-              <h2 className="text-xl font-bold text-gray-900">
-                College List
-              </h2>
+              <h2 className="text-xl font-bold text-gray-900">College List</h2>
               <Button
                 onClick={() => {
                   setIsEditMode(false);
@@ -1608,7 +1878,7 @@ const Dashboard: React.FC = () => {
           <section className="bg-white shadow rounded-lg overflow-hidden">
             <div className="px-6 py-6">
               <h2 className="text-2xl font-bold text-gray-900 mb-8">
-                Student Requests
+                Individual Student
               </h2>
               <div className="space-y-12">
                 {/* Student Contacts */}
@@ -1641,7 +1911,6 @@ const Dashboard: React.FC = () => {
                         <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">
                           Phone
                         </th>
-
                       </tr>
                     </thead>
 
@@ -1683,7 +1952,6 @@ const Dashboard: React.FC = () => {
                             <td className="px-4 py-4 text-sm text-gray-600">
                               {contact.phone}
                             </td>
-
                           </tr>
                         ))
                       )}
@@ -1694,7 +1962,7 @@ const Dashboard: React.FC = () => {
                 {/* College Contacts */}
                 <div>
                   <h2 className="text-xl font-bold text-gray-900 mb-3">
-                    College Contacts
+                    College Student
                   </h2>
                   <div className="overflow-x-auto border border-red-600 rounded-lg">
                     <table className="w-full table-fixed divide-y divide-red-600">
@@ -1773,7 +2041,7 @@ const Dashboard: React.FC = () => {
                 {/* Recruiter Contacts */}
                 <div>
                   <h2 className="text-xl font-bold text-gray-900 mb-3">
-                    Recruiter Contacts
+                    Company Recruiter
                   </h2>
                   <div className="overflow-x-auto border border-green-600 rounded-lg">
                     <table className="w-full table-fixed divide-y divide-green-600">
